@@ -1,6 +1,6 @@
 require('dotenv').config();
 const { connectDB, disconnectDB } = require('../config/db');
-const { LearningResource } = require('../models/LearningResource');
+const { getResourceModel } = require('../models/LearningResource');
 
 function daysAgo(days) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
@@ -314,7 +314,8 @@ const sampleResources = [
  * Seeds sample learning resources only if the collection is currently empty.
  */
 async function seedIfEmpty({ silent = false } = {}) {
-  const existingCount = await LearningResource.countDocuments();
+  const ResourceModel = getResourceModel();
+  const existingCount = await ResourceModel.countDocuments();
   if (existingCount > 0) {
     if (!silent) {
       console.log(`[Seed] Skipped — database already has ${existingCount} learning resources.`);
@@ -324,7 +325,7 @@ async function seedIfEmpty({ silent = false } = {}) {
 
   const docs = [];
   for (const item of sampleResources) {
-    const doc = new LearningResource(item);
+    const doc = new ResourceModel(item);
     await doc.save();
     docs.push(doc);
   }
@@ -340,8 +341,9 @@ async function seedIfEmpty({ silent = false } = {}) {
  * CLI-friendly seed helper supporting --force to wipe and re-seed.
  */
 async function seedDatabase({ force = false, silent = false } = {}) {
+  const ResourceModel = getResourceModel();
   if (force) {
-    await LearningResource.deleteMany({});
+    await ResourceModel.deleteMany({});
   }
   return seedIfEmpty({ silent });
 }

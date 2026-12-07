@@ -12,7 +12,9 @@ function createApp() {
 
   app.use(helmet());
 
-  const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+  const defaultOrigin =
+    process.env.NODE_ENV === 'production' ? '*' : 'http://localhost:5173';
+  const allowedOrigins = (process.env.CLIENT_ORIGIN || defaultOrigin)
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
@@ -54,6 +56,17 @@ function createApp() {
     },
   });
   app.use('/api', apiLimiter);
+
+  // Root service info endpoint
+  app.get('/', (req, res) => {
+    res.json({
+      success: true,
+      service: 'LearningResource Checker API',
+      status: 'ok',
+      health: '/api/health',
+      resources: '/api/resources',
+    });
+  });
 
   // Health check endpoint
   app.get('/api/health', (req, res) => {

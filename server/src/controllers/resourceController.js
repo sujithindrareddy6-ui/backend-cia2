@@ -1,4 +1,4 @@
-const { LearningResource } = require('../models/LearningResource');
+const { getResourceModel, getSummaryAndCourses } = require('../models/LearningResource');
 const { AppError } = require('../middleware/errorHandler');
 
 function escapeRegex(value) {
@@ -57,62 +57,11 @@ async function listResources(req, res, next) {
       relevance: { relevanceScore: -1, createdAt: -1 },
     };
 
-    const [resources, summaryAgg, courseAgg] = await Promise.all([
-      LearningResource.find(filter).sort(sortMap[sort] || sortMap.newest),
-      LearningResource.aggregate([
-        {
-          $group: {
-            _id: null,
-            total: { $sum: 1 },
-            verified: {
-              $sum: { $cond: [{ $eq: ['$status', 'verified'] }, 1, 0] },
-            },
-            broken: {
-              $sum: { $cond: [{ $eq: ['$status', 'broken'] }, 1, 0] },
-            },
-            needsReview: {
-              $sum: { $cond: [{ $eq: ['$status', 'needs_review'] }, 1, 0] },
-            },
-            checked: {
-              $sum: { $cond: [{ $eq: ['$isChecked', true] }, 1, 0] },
-            },
-          },
-        },
-      ]),
-      LearningResource.aggregate([
-        {
-          $group: {
-            _id: '$courseCode',
-            courseName: { $first: '$courseName' },
-            count: { $sum: 1 },
-          },
-        },
-        { $sort: { _id: 1 } },
-      ]),
+    const ResourceModel = getResourceModel();
+    const [resources, { summary, courses }] = await Promise.all([
+      ResourceModel.find(filter).sort(sortMap[sort] || sortMap.newest),
+      getSummaryAndCourses(),
     ]);
-
-    const rawSummary = summaryAgg[0] || {
-      total: 0,
-      verified: 0,
-      broken: 0,
-      needsReview: 0,
-      checked: 0,
-    };
-
-    const summary = {
-      total: rawSummary.total,
-      verified: rawSummary.verified,
-      broken: rawSummary.broken,
-      needsReview: rawSummary.needsReview,
-      checked: rawSummary.checked,
-      unchecked: Math.max(0, rawSummary.total - rawSummary.checked),
-    };
-
-    const courses = courseAgg.map((item) => ({
-      courseCode: item._id,
-      courseName: item.courseName,
-      count: item.count,
-    }));
 
     res.json({
       success: true,
@@ -131,7 +80,8 @@ async function listResources(req, res, next) {
  */
 async function getResourceById(req, res, next) {
   try {
-    const resource = await LearningResource.findById(req.params.id);
+    const ResourceModel = getResourceModel();
+    const resource = await ResourceModel.findById(req.params.id);
     if (!resource) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }
@@ -177,7 +127,8 @@ async function createResource(req, res, next) {
       ];
     }
 
-    const created = await LearningResource.create(payload);
+    const ResourceModel = getResourceModel();
+    const created = await ResourceModel.create(payload);
 
     res.status(201).json({
       success: true,
@@ -194,7 +145,8 @@ async function createResource(req, res, next) {
  */
 async function updateResource(req, res, next) {
   try {
-    const resource = await LearningResource.findById(req.params.id);
+    const ResourceModel = getResourceModel();
+    const resource = await ResourceModel.findById(req.params.id);
     if (!resource) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }
@@ -221,7 +173,8 @@ async function updateResource(req, res, next) {
  */
 async function verifyResource(req, res, next) {
   try {
-    const resource = await LearningResource.findById(req.params.id);
+    const ResourceModel = getResourceModel();
+    const resource = await ResourceModel.findById(req.params.id);
     if (!resource) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }
@@ -266,7 +219,8 @@ async function verifyResource(req, res, next) {
  */
 async function reportBrokenLink(req, res, next) {
   try {
-    const resource = await LearningResource.findById(req.params.id);
+    const ResourceModel = getResourceModel();
+    const resource = await ResourceModel.findById(req.params.id);
     if (!resource) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }
@@ -312,7 +266,8 @@ async function reportBrokenLink(req, res, next) {
  */
 async function addFeedback(req, res, next) {
   try {
-    const resource = await LearningResource.findById(req.params.id);
+    const ResourceModel = getResourceModel();
+    const resource = await ResourceModel.findById(req.params.id);
     if (!resource) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }
@@ -352,7 +307,8 @@ async function addFeedback(req, res, next) {
  */
 async function deleteResource(req, res, next) {
   try {
-    const deleted = await LearningResource.findByIdAndDelete(req.params.id);
+    const ResourceModel = getResourceModel();
+    const deleted = await ResourceModel.findByIdAndDelete(req.params.id);
     if (!deleted) {
       return next(new AppError('Learning resource not found.', 404, 'RESOURCE_NOT_FOUND'));
     }

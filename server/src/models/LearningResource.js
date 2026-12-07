@@ -1,33 +1,14 @@
 const mongoose = require('mongoose');
-
-const RESOURCE_TYPES = ['documentation', 'article', 'video', 'course', 'repo', 'other'];
-const RESOURCE_STATUSES = ['verified', 'needs_review', 'broken'];
-const FEEDBACK_RATINGS = ['helpful', 'outdated', 'irrelevant', 'broken_link'];
-const VERIFICATION_OUTCOMES = ['verified', 'broken', 'outdated'];
-const MAX_VERIFICATION_HISTORY = 20;
-
-/**
- * Normalize an HTTP/HTTPS URL for duplicate prevention.
- */
-function normalizeResourceUrl(rawUrl) {
-  const parsed = new URL(String(rawUrl).trim());
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('URL must use http:// or https:// protocol');
-  }
-  parsed.hostname = parsed.hostname.toLowerCase();
-  parsed.hash = '';
-  if (
-    (parsed.protocol === 'http:' && parsed.port === '80') ||
-    (parsed.protocol === 'https:' && parsed.port === '443')
-  ) {
-    parsed.port = '';
-  }
-  let normalized = parsed.toString();
-  if (normalized.endsWith('/') && parsed.pathname !== '/') {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized;
-}
+const { isMemoryStore } = require('../config/db');
+const { MemoryLearningResource } = require('./memoryResourceStore');
+const {
+  RESOURCE_TYPES,
+  RESOURCE_STATUSES,
+  FEEDBACK_RATINGS,
+  VERIFICATION_OUTCOMES,
+  MAX_VERIFICATION_HISTORY,
+  normalizeResourceUrl,
+} = require('./resourceConstants');
 
 const feedbackSubSchema = new mongoose.Schema(
   {
@@ -243,8 +224,84 @@ learningResourceSchema.index({ createdAt: -1 });
 
 const LearningResource = mongoose.model('LearningResource', learningResourceSchema);
 
+/**
+ * Return the active resource model (built-in in-memory store or Mongoose model).
+ */
+function getResourceModel() {
+  return isMemoryStore() ? MemoryLearningResource : LearningResource;
+}
+
+/**
+ * Compute aggregate summary counts and distinct course list for the active store.
+ */
+async function getSummaryAndCourses() {
+  if (isMemoryStore()) {
+    return MemoryLearningResource.getSummaryAndCourses();
+  }
+
+  const [summaryAgg, courseAgg] = await Promise.all([
+    LearningResource.aggregate([
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          verified: {
+            $sum: { $cond: [{ $eq: ['$status', 'verified'] }, 1, 0] },
+          },
+          broken: {
+            $sum: { $cond: [{ $eq: ['$status', 'broken'] }, 1, 0] },
+          },
+          needsReview: {
+            $sum: { $cond: [{ $eq: ['$status', 'needs_review'] }, 1, 0] },
+          },
+          checked: {
+            $sum: { $cond: [{ $eq: ['$isChecked', true] }, 1, 0] },
+          },
+        },
+      },
+    ]),
+    LearningResource.aggregate([
+      {
+        $group: {
+          _id: '$courseCode',
+          courseName: { $first: '$courseName' },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+  ]);
+
+  const rawSummary = summaryAgg[0] || {
+    total: 0,
+    verified: 0,
+    broken: 0,
+    needsReview: 0,
+    checked: 0,
+  };
+
+  const summary = {
+    total: rawSummary.total,
+    verified: rawSummary.verified,
+    broken: rawSummary.broken,
+    needsReview: rawSummary.needsReview,
+    checked: rawSummary.checked,
+    unchecked: Math.max(0, rawSummary.total - rawSummary.checked),
+  };
+
+  const courses = courseAgg.map((item) => ({
+    courseCode: item._id,
+    courseName: item.courseName,
+    count: item.count,
+  }));
+
+  return { summary, courses };
+}
+
 module.exports = {
   LearningResource,
+  getResourceModel,
+  getSummaryAndCourses,
   RESOURCE_TYPES,
   RESOURCE_STATUSES,
   FEEDBACK_RATINGS,

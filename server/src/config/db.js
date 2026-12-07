@@ -1,26 +1,41 @@
 const mongoose = require('mongoose');
 
-const DEFAULT_MONGODB_URI = 'mongodb://127.0.0.1:27017/learning_resource_checker';
-let memoryServer = null;
+let usingMemoryStore = false;
 
 /**
- * Connect cleanly to MongoDB using MONGODB_URI (or ephemeral in-memory MongoDB
- * when USE_MEMORY_DB=true). Logs connection status and fails fast if unreachable.
+ * Return true when the server is running on the built-in in-memory store
+ * (i.e., no MONGODB_URI configured or USE_MEMORY_DB=true).
+ */
+function isMemoryStore() {
+  return usingMemoryStore;
+}
+
+/**
+ * Connect to MongoDB when MONGODB_URI is provided (and USE_MEMORY_DB is not true).
+ * Otherwise, activate the built-in in-memory store so the server runs cleanly
+ * without requiring an external MongoDB instance.
  */
 async function connectDB() {
-  const useMemory = String(process.env.USE_MEMORY_DB).toLowerCase() === 'true';
-  let uri = process.env.MONGODB_URI || DEFAULT_MONGODB_URI;
+  const forceMemory = String(process.env.USE_MEMORY_DB).toLowerCase() === 'true';
+  const uri = (process.env.MONGODB_URI || '').trim();
 
-  if (useMemory) {
-    const { MongoMemoryServer } = require('mongodb-memory-server');
-    memoryServer = await MongoMemoryServer.create({
-      instance: {
-        dbName: 'learning_resource_checker',
-      },
-    });
-    uri = memoryServer.getUri();
+  if (forceMemory || !uri) {
+    usingMemoryStore = true;
+    const info = {
+      uri: null,
+      isMemory: true,
+      host: 'in-memory',
+      name: 'learning_resource_checker',
+    };
+
+    if (process.env.NODE_ENV !== 'test') {
+      console.log('[DB] Running with built-in in-memory store (no MongoDB required).');
+    }
+
+    return info;
   }
 
+  usingMemoryStore = false;
   mongoose.set('strictQuery', true);
 
   try {
@@ -30,43 +45,37 @@ async function connectDB() {
     });
   } catch (err) {
     throw new Error(
-      `Failed to connect to MongoDB at "${useMemory ? 'in-memory' : uri}": ${err.message}. ` +
-        'Ensure MongoDB is running or configure MONGODB_URI in server/.env (or run with USE_MEMORY_DB=true).'
+      `Failed to connect to MongoDB at "${uri}": ${err.message}. ` +
+        'Verify MONGODB_URI or remove it to run with the built-in in-memory store.'
     );
   }
 
   const info = {
     uri,
-    isMemory: useMemory,
+    isMemory: false,
     host: mongoose.connection.host,
     name: mongoose.connection.name,
   };
 
   if (process.env.NODE_ENV !== 'test') {
-    console.log(
-      `[DB] MongoDB connected (${info.isMemory ? 'in-memory' : `${info.host}/${info.name}`})`
-    );
+    console.log(`[DB] MongoDB connected (${info.host}/${info.name})`);
   }
 
   return info;
 }
 
 /**
- * Gracefully close MongoDB connection and stop any in-memory server.
+ * Gracefully close MongoDB connection (no-op in built-in in-memory mode).
  */
 async function disconnectDB() {
-  if (mongoose.connection.readyState !== 0) {
+  if (!usingMemoryStore && mongoose.connection.readyState !== 0) {
     await mongoose.connection.close();
   }
-  if (memoryServer) {
-    await memoryServer.stop();
-    memoryServer = null;
-  }
+  usingMemoryStore = false;
 }
 
 module.exports = {
   connectDB,
   disconnectDB,
-  DEFAULT_MONGODB_URI,
+  isMemoryStore,
 };
-
